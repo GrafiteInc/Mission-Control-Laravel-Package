@@ -95,7 +95,9 @@ class GrafiteMissionControlLaravelProvider extends ServiceProvider
 
             if ($logTraffic) {
                 $logTrafficScript = <<<JS
-window.addEventListener('load', () => {
+// Runs as soon as the module executes, not on load, so visitors who leave
+// before slow third-party assets finish loading are still counted.
+(() => {
     const nav = navigator;
     const brands = nav.userAgentData && nav.userAgentData.brands ? nav.userAgentData.brands : [];
 
@@ -170,21 +172,37 @@ window.addEventListener('load', () => {
         const timing = performance.getEntriesByType('navigation')[0];
         const ms = (value) => timing && value > 0 ? Math.round(value) : null;
 
-        fetch("{$url}/api/webhook/{$uuid}/traffic?key={$key}", {
+        const endpoint = "{$url}/api/webhook/{$uuid}/traffic?key={$key}";
+        const body = JSON.stringify({
+            "referrer": document.referrer,
+            "pathname": window.location.pathname,
+            "hash": window.location.hash,
+            "search": window.location.search,
+            "interacted": interacted,
+            "dwell_ms": Math.round(performance.now() - visibleAt),
+            "response_ms": ms(timing && timing.responseStart - timing.requestStart),
+            "load_ms": ms(timing && timing.domContentLoadedEventEnd - timing.responseStart),
+            "signals": signals,
+        });
+
+        // text/plain keeps this a simple CORS request. A JSON content type
+        // needs a preflight, which often fails while the page is unloading.
+        const type = 'text/plain;charset=UTF-8';
+
+        // Leaving the page is when sendBeacon is most reliable.
+        if (!interacted && nav.sendBeacon) {
+            try {
+                if (nav.sendBeacon(endpoint, new Blob([body], { type }))) {
+                    return;
+                }
+            } catch (e) {}
+        }
+
+        fetch(endpoint, {
             method: 'POST',
             keepalive: true,
-            headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-            body: JSON.stringify({
-                "referrer": document.referrer,
-                "pathname": window.location.pathname,
-                "hash": window.location.hash,
-                "search": window.location.search,
-                "interacted": interacted,
-                "dwell_ms": Math.round(performance.now() - visibleAt),
-                "response_ms": ms(timing && timing.responseStart - timing.requestStart),
-                "load_ms": ms(timing && timing.domContentLoadedEventEnd - timing.responseStart),
-                "signals": signals,
-            }),
+            headers: { 'Content-Type': type },
+            body,
         }).catch(() => {});
     };
 
@@ -202,7 +220,7 @@ window.addEventListener('load', () => {
     document.addEventListener('prerenderingchange', start);
     window.addEventListener('pagehide', () => send(false));
     start();
-});
+})();
 JS;
             }
 

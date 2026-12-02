@@ -108,6 +108,8 @@ On Laravel 13.40 and newer, the package uses the framework's `Queue::whenJobRuns
 
 To track page speed, turn on `log_traffic`. It records the server response and load time for every visit, so you can look at real trends instead of one-off slow visits.
 
+Each full page load counts as one visit. It's reported on the visitor's first interaction, or when they leave the page. Client-side navigations (Livewire `wire:navigate`, Turbo, Inertia) are not counted as separate visits. If your site sends a Content Security Policy, add your Mission Control URL to `connect-src`.
+
 If you also want an issue when a single visit loads slowly, set a threshold in seconds. It's off by default:
 
 ```

@@ -72,6 +72,33 @@ class ProviderTest extends \TestCase
         $this->assertStringContainsString('keepalive', $compiled);
     }
 
+    public function testTrafficScriptAvoidsCorsPreflight()
+    {
+        Config::set('mission-control.environments', ['testing']);
+        Config::set('mission-control.log_traffic', true);
+
+        $this->bootProvider();
+
+        $compiled = app('blade.compiler')->compileString("@missionControl('abc123')");
+
+        $this->assertStringContainsString('text/plain;charset=UTF-8', $compiled);
+        $this->assertStringNotContainsString('application/json', $compiled);
+        $this->assertStringContainsString('sendBeacon', $compiled);
+    }
+
+    public function testTrafficScriptDoesNotWaitForLoad()
+    {
+        Config::set('mission-control.environments', ['testing']);
+        Config::set('mission-control.log_traffic', true);
+
+        $this->bootProvider();
+
+        $compiled = app('blade.compiler')->compileString("@missionControl('abc123')");
+
+        $this->assertStringNotContainsString("addEventListener('load'", $compiled);
+        $this->assertStringNotContainsString('addEventListener("load"', $compiled);
+    }
+
     public function testPageLoadScriptOmittedByDefault()
     {
         Config::set('mission-control.environments', ['testing']);
