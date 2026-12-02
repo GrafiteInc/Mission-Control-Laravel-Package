@@ -82,12 +82,16 @@ class GrafiteMissionControlLaravelProvider extends ServiceProvider
             $url = config('mission-control.url');
             $uuid = config('mission-control.api_uuid');
             $key = config('mission-control.api_key');
-            $standardPageLoadTime = config('mission-control.page_load_threshold', 2.5);
+            $standardPageLoadTime = config('mission-control.page_load_threshold');
+            $standardPageLoadTime = is_numeric($standardPageLoadTime) && (float) $standardPageLoadTime > 0
+                ? (float) $standardPageLoadTime
+                : null;
             $logJSErrors = config('mission-control.log_javascript_errors', false);
             $logTraffic = config('mission-control.log_traffic', true);
 
             $logJSErrorsScript = '';
             $logTrafficScript = '';
+            $pageLoadScript = '';
 
             if ($logTraffic) {
                 $logTrafficScript = <<<JS
@@ -224,20 +228,35 @@ window.addEventListener('error', function (event) {
 JS;
             }
 
-            $script = <<<JS
-{$logTrafficScript}
-{$logJSErrorsScript}
+            if (! is_null($standardPageLoadTime)) {
+                $pageLoadScript = <<<JS
+// Background and prerendered tabs are throttled, so their timings are not real.
+let pageWasHidden = document.visibilityState !== 'visible' || document.prerendering === true;
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') {
+        pageWasHidden = true;
+    }
+});
 
 window.addEventListener('load', () => {
 	const observer = new PerformanceObserver((list) => {
         list.getEntries().forEach((entry) => {
+            if (pageWasHidden || entry.activationStart > 0) {
+                return;
+            }
+
+            // Slow networks and data saver say more about the visitor than the app.
+            const connection = navigator.connection;
+            if (connection && (connection.saveData || ['slow-2g', '2g', '3g'].includes(connection.effectiveType))) {
+                return;
+            }
+
             // Time-to-interactive-ish: DOMContentLoaded relative to when the
             // server response started, excluding redirects, DNS, TCP/TLS and
             // TTFB so the value is comparable to Chrome DevTools.
             const loadTime = Number.parseFloat((entry.domContentLoadedEventEnd - entry.responseStart) / 1000).toFixed(2);
-            const page = window.location.href;
+            const page = window.location.pathname;
             let standardPageLoadTime = {$standardPageLoadTime};
-            const mainHTMLsize = (new Blob([new XMLSerializer().serializeToString(document)], {type: 'text/html'})).size;
 
             // If the browser supports touch points,
             // it is likely a mobile device and we
@@ -247,6 +266,16 @@ window.addEventListener('load', () => {
             }
 
             if (loadTime > standardPageLoadTime) {
+                // Report each page at most once per browser session.
+                const reportedKey = 'mc-slow:' + page;
+                try {
+                    if (sessionStorage.getItem(reportedKey)) {
+                        return;
+                    }
+                    sessionStorage.setItem(reportedKey, '1');
+                } catch (e) {}
+
+                const mainHTMLsize = (new Blob([new XMLSerializer().serializeToString(document)], {type: 'text/html'})).size;
                 const xhttp = new XMLHttpRequest();
                 xhttp.open("POST", "{$url}/api/webhook/{$uuid}/issue?key={$key}", true);
                 xhttp.setRequestHeader("Content-Type", "application/json; charset=UTF-8");
@@ -265,6 +294,13 @@ window.addEventListener('load', () => {
 
     observer.observe({ type: "navigation", buffered: true });
 });
+JS;
+            }
+
+            $script = <<<JS
+{$logTrafficScript}
+{$logJSErrorsScript}
+{$pageLoadScript}
 JS;
 
             static $minifiedScriptCache = [];

@@ -104,6 +104,18 @@ The `cooldown` is the number of minutes before the same job class or scheduled t
 
 On Laravel 13.40 and newer, the package uses the framework's `Queue::whenJobRunsLongerThan()` and `Schedule::whenTaskRunsLongerThan()` hooks. On older versions it times jobs and tasks with the queue and scheduler events instead. Failed or released job attempts and failed scheduled tasks are measured too. Tasks run with `runInBackground()` report no runtime, so they are not measured.
 
+### Slow Page Loads
+
+To track page speed, turn on `log_traffic`. It records the server response and load time for every visit, so you can look at real trends instead of one-off slow visits.
+
+If you also want an issue when a single visit loads slowly, set a threshold in seconds. It's off by default:
+
+```
+MISSION_CONTROL_PAGE_LOAD_THRESHOLD=3
+```
+
+The browser script skips background and prerendered tabs and slow or data-saver connections. It reports each page at most once per browser session.
+
 ### Email Logging
 
 Mission Control can keep a record of every email your application sends. Turn it on in the config:

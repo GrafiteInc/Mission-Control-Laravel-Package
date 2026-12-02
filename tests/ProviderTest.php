@@ -72,6 +72,34 @@ class ProviderTest extends \TestCase
         $this->assertStringContainsString('keepalive', $compiled);
     }
 
+    public function testPageLoadScriptOmittedByDefault()
+    {
+        Config::set('mission-control.environments', ['testing']);
+        Config::set('mission-control.page_load_threshold', null);
+
+        $this->bootProvider();
+
+        $compiled = app('blade.compiler')->compileString("@missionControl('abc123')");
+
+        $this->assertStringContainsString('MISSION CONTROL', $compiled);
+        $this->assertStringNotContainsString('exceeded the standard page load time', $compiled);
+    }
+
+    public function testPageLoadScriptIncludedWhenThresholdSet()
+    {
+        Config::set('mission-control.environments', ['testing']);
+        Config::set('mission-control.page_load_threshold', '3');
+
+        $this->bootProvider();
+
+        $compiled = app('blade.compiler')->compileString("@missionControl('abc123')");
+
+        $this->assertStringContainsString('exceeded the standard page load time', $compiled);
+        $this->assertStringContainsString('sessionStorage', $compiled);
+        $this->assertStringContainsString('saveData', $compiled);
+        $this->assertStringContainsString('visibilitychange', $compiled);
+    }
+
     public function testQueueListenersOnlyTrackConfiguredQueues()
     {
         Config::set('mission-control.environments', ['testing']);

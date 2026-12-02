@@ -30,6 +30,13 @@ class ConfigDefaultsTest extends \TestCase
         $this->assertContains('up', $defaults['firewall']['except']);
     }
 
+    public function testPageLoadThresholdDefaultsToNull()
+    {
+        $defaults = require __DIR__.'/../config/mission-control.php';
+
+        $this->assertNull($defaults['page_load_threshold']);
+    }
+
     public function testLongRunningMonitorDefaults()
     {
         $defaults = require __DIR__.'/../config/mission-control.php';

@@ -60,9 +60,12 @@ return [
     ],
 
     /**
-     * The duration of seconds at which a page load takes too long.
+     * Send an issue when a single visit's page load takes longer than this
+     * many seconds. Set to null (the default) to turn it off. One visit's
+     * timing mostly reflects the visitor's device and network, so use
+     * log_traffic instead, which records load times on every visit.
      */
-    'page_load_threshold' => 2.0,
+    'page_load_threshold' => env('MISSION_CONTROL_PAGE_LOAD_THRESHOLD', null),
 
     /**
      * Log JavaScript errors to Mission Control.
