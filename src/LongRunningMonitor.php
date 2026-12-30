@@ -178,13 +178,23 @@ class LongRunningMonitor
     protected function notify(string $key, string $title, string $message): bool
     {
         try {
+            $cacheName = 'mission-control-long-running-'.md5($key);
             $cooldown = (int) config('mission-control.long_running.cooldown', 15);
 
-            if ($cooldown > 0 && ! cache()->add('mission-control-long-running-'.md5($key), true, now()->addMinutes($cooldown))) {
+            if ($cooldown > 0 && ! cache()->add($cacheName, true, now()->addMinutes($cooldown))) {
                 return false;
             }
 
-            return (bool) app(Notify::class)->send($title, 'warning', $message);
+            if (app(Notify::class)->send($title, 'warning', $message)) {
+                return true;
+            }
+
+            // Nobody was notified, so let the next slow run try again.
+            if ($cooldown > 0) {
+                cache()->forget($cacheName);
+            }
+
+            return false;
         } catch (Throwable $th) {
             // Monitoring must never break a queue worker or the scheduler.
             return false;

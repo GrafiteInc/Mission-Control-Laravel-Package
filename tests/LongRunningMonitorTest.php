@@ -208,6 +208,26 @@ class LongRunningMonitorTest extends \TestCase
         $this->assertFalse(app(LongRunningMonitor::class)->reportJob($this->fakeJob('App\Jobs\SyncOrders'), 120, 60));
     }
 
+    public function testFailedDeliveryReleasesTheCooldown()
+    {
+        Http::swap(new \Illuminate\Http\Client\Factory);
+        ini_set('error_log', '/dev/null');
+        $status = 422;
+        Http::fake(function () use (&$status) {
+            return Http::response([], $status);
+        });
+
+        $monitor = app(LongRunningMonitor::class);
+        $job = $this->fakeJob('App\Jobs\SyncOrders');
+
+        $this->assertFalse($monitor->reportJob($job, 120, 60));
+
+        $status = 200;
+
+        $this->assertTrue($monitor->reportJob($job, 120, 60));
+        $this->assertFalse($monitor->reportJob($job, 120, 60));
+    }
+
     protected function runJob(object $job, int $seconds): void
     {
         app('events')->dispatch(new JobProcessing('database', $job));
