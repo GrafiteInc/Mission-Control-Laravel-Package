@@ -54,6 +54,8 @@ class RebootRequired extends Command
             $this->info('Sent.');
         } else {
             $this->error('Failed to send.');
+
+            return 1;
         }
 
         return 0;

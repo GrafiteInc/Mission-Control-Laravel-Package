@@ -3,6 +3,7 @@
 namespace Grafite\MissionControlLaravel\Commands;
 
 use Illuminate\Console\Command;
+use Grafite\MissionControlLaravel\ServiceFactory;
 use Grafite\MissionControl\DependencyService;
 
 class Dependencies extends Command
@@ -32,10 +33,7 @@ class Dependencies extends Command
     {
         parent::__construct();
 
-        $this->statsService = new DependencyService(
-            config('mission-control.api_token', null),
-            config('mission-control.api_key', null)
-        );
+        $this->statsService = ServiceFactory::make(DependencyService::class);
     }
 
     /**
@@ -45,13 +43,26 @@ class Dependencies extends Command
      */
     public function handle()
     {
-        try {
-            $payload = app('App\\Actions\\AppDependencies')->handle();
+        $action = 'App\\Actions\\AppDependencies';
 
-            $this->statsService->send($payload->toArray());
+        if (! app()->bound($action) && ! class_exists($action)) {
+            $this->info("No {$action} action found.");
+
+            return 0;
+        }
+
+        try {
+            $sent = $this->statsService->send(app($action)->handle()->toArray());
         } catch (\Throwable $th) {
-            $this->info('No App\\Actions\\AppDependencies action found.');
-            //throw $th;
+            $this->error('Failed to collect the dependencies: ' . $th->getMessage());
+
+            return 1;
+        }
+
+        if (! $sent) {
+            $this->error('Failed to send the dependencies, see the PHP error log.');
+
+            return 1;
         }
 
         return 0;

@@ -100,4 +100,33 @@ class QueueStatsCommandTest extends \TestCase
         $this->assertSame(0, $sentStats['sync']['sync']['initiated_jobs']);
         $this->assertSame(0, $sentStats['sync']['sync']['failed_jobs']);
     }
+
+    public function testCountersAreRestoredWhenDeliveryFails()
+    {
+        $this->fakeOutage(500);
+
+        Cache::put('mission-control-processed-sync-sync-jobs', 5, now()->addMinute());
+
+        $this->artisan('mission-control:queue')->assertExitCode(1);
+
+        $this->assertSame(5, (int) cache('mission-control-processed-sync-sync-jobs'));
+        $this->assertNull(cache('mission-control-initiated-sync-sync-jobs'));
+    }
+
+    public function testRestoredCountersKeepJobsCountedInTheMeantime()
+    {
+        ini_set('error_log', '/dev/null');
+
+        Cache::put('mission-control-processed-sync-sync-jobs', 5, now()->addMinute());
+
+        Http::fake(function () {
+            Cache::put('mission-control-processed-sync-sync-jobs', 2, now()->addMinute());
+
+            return Http::response([], 422);
+        });
+
+        $this->artisan('mission-control:queue')->assertExitCode(1);
+
+        $this->assertSame(7, (int) cache('mission-control-processed-sync-sync-jobs'));
+    }
 }

@@ -3,6 +3,7 @@
 namespace Grafite\MissionControlLaravel\Commands;
 
 use Illuminate\Console\Command;
+use Grafite\MissionControlLaravel\ServiceFactory;
 use Grafite\MissionControl\StatsService;
 
 class Stats extends Command
@@ -32,10 +33,7 @@ class Stats extends Command
     {
         parent::__construct();
 
-        $this->statsService = new StatsService(
-            config('mission-control.api_token', null),
-            config('mission-control.api_key', null)
-        );
+        $this->statsService = ServiceFactory::make(StatsService::class);
     }
 
     /**
@@ -45,12 +43,26 @@ class Stats extends Command
      */
     public function handle()
     {
-        try {
-            $payload = app('App\\Actions\\AppStats')->handle();
+        $action = 'App\\Actions\\AppStats';
 
-            $this->statsService->send($payload->toArray());
+        if (! app()->bound($action) && ! class_exists($action)) {
+            $this->info("No {$action} action found.");
+
+            return 0;
+        }
+
+        try {
+            $sent = $this->statsService->send(app($action)->handle()->toArray());
         } catch (\Throwable $th) {
-            $this->info('No App\\Actions\\AppStats action found.');
+            $this->error('Failed to collect the stats: ' . $th->getMessage());
+
+            return 1;
+        }
+
+        if (! $sent) {
+            $this->error('Failed to send the stats, see the PHP error log.');
+
+            return 1;
         }
 
         return 0;

@@ -39,7 +39,11 @@ class VirusScan extends Command
         $result = Process::timeout(2700)
             ->run('clamscan --infected --detect-pua=yes --recursive --remove '.base_path());
 
-        mission_control_notify('Virus Scan', 'security:virus', $result->output());
+        if (! mission_control_notify('Virus Scan', 'security:virus', $result->output())) {
+            $this->error('Failed to send.');
+
+            return 1;
+        }
 
         return 0;
     }

@@ -2,8 +2,10 @@
 
 namespace Grafite\MissionControlLaravel\Commands;
 
+use Grafite\MissionControl\IssueService;
 use Grafite\MissionControl\PerformanceService;
 use Illuminate\Console\Command;
+use Grafite\MissionControlLaravel\ServiceFactory;
 
 class Report extends Command
 {
@@ -32,10 +34,8 @@ class Report extends Command
     {
         parent::__construct();
 
-        $this->performanceService = new PerformanceService(
-            config('mission-control.api_token', null),
-            config('mission-control.api_key', null)
-        );
+        $this->performanceService = ServiceFactory::make(PerformanceService::class);
+        $this->performanceService->issueService = ServiceFactory::make(IssueService::class);
     }
 
     /**
@@ -45,7 +45,11 @@ class Report extends Command
      */
     public function handle()
     {
-        $this->performanceService->sendPerformance();
+        if (! $this->performanceService->sendPerformance()) {
+            $this->error('Failed to measure or send the server performance, see the PHP error log.');
+
+            return 1;
+        }
 
         return 0;
     }

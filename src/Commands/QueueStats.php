@@ -3,6 +3,7 @@
 namespace Grafite\MissionControlLaravel\Commands;
 
 use Illuminate\Console\Command;
+use Grafite\MissionControlLaravel\ServiceFactory;
 use Illuminate\Support\Facades\DB;
 use Grafite\MissionControl\QueueService;
 
@@ -33,10 +34,7 @@ class QueueStats extends Command
     {
         parent::__construct();
 
-        $this->queueService = new QueueService(
-            config('mission-control.api_token', null),
-            config('mission-control.api_key', null)
-        );
+        $this->queueService = ServiceFactory::make(QueueService::class);
     }
 
     /**
@@ -65,11 +63,41 @@ class QueueStats extends Command
                 ->count();
 
             $stats[$connection][$queue]['current_size'] = app('queue')->connection($connection)->size($queue);
-
         }
 
-        $this->queueService->send($stats);
+        if (! $this->queueService->send($stats)) {
+            $this->restoreCounters($stats);
+            $this->error('Failed to send the queue stats, see the PHP error log.');
+
+            return 1;
+        }
 
         return 0;
+    }
+
+    /**
+     * Put back the counters which were not delivered, so that the next run
+     * reports them. They are added to any jobs counted in the meantime.
+     */
+    protected function restoreCounters(array $stats): void
+    {
+        $ttl = now()->addDays(2)->endOfDay();
+
+        foreach ($stats as $connection => $queues) {
+            foreach ($queues as $queue => $values) {
+                foreach (['processed', 'initiated'] as $counter) {
+                    $count = (int) $values["{$counter}_jobs"];
+
+                    if ($count === 0) {
+                        continue;
+                    }
+
+                    $cacheName = "mission-control-{$counter}-{$connection}-{$queue}-jobs";
+
+                    cache()->add($cacheName, 0, $ttl);
+                    cache()->increment($cacheName, $count);
+                }
+            }
+        }
     }
 }

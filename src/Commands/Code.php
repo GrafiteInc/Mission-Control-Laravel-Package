@@ -3,6 +3,7 @@
 namespace Grafite\MissionControlLaravel\Commands;
 
 use Illuminate\Console\Command;
+use Grafite\MissionControlLaravel\ServiceFactory;
 use Grafite\MissionControlLaravel\CodeService;
 use Grafite\MissionControlLaravel\Actions\RunCheckpointSecurity;
 use Grafite\MissionControlLaravel\Actions\RunCognitiveQuality;
@@ -37,10 +38,7 @@ class Code extends Command
     {
         parent::__construct();
 
-        $this->codeService = new CodeService(
-            config('mission-control.api_token', null),
-            config('mission-control.api_key', null)
-        );
+        $this->codeService = ServiceFactory::make(CodeService::class);
     }
 
     /**
@@ -58,6 +56,8 @@ class Code extends Command
             return 1;
         }
 
+        $failed = false;
+
         try {
             // Run security scan if requested
             if (in_array($type, ['security', 'both'])) {
@@ -69,8 +69,12 @@ class Code extends Command
                         'skip' => $this->option('skip'),
                     ]);
 
-                    $this->codeService->send($payload);
-                    $this->info('Security scan results sent to Mission Control.');
+                    if ($this->codeService->send($payload)) {
+                        $this->info('Security scan results sent to Mission Control.');
+                    } else {
+                        $this->error('Failed to send the security scan results.');
+                        $failed = true;
+                    }
                 }
             }
 
@@ -81,8 +85,12 @@ class Code extends Command
                 } else {
                     $payload = (new RunCognitiveQuality())->handle(app_path());
 
-                    $this->codeService->send($payload);
-                    $this->info('Quality scan results sent to Mission Control.');
+                    if ($this->codeService->send($payload)) {
+                        $this->info('Quality scan results sent to Mission Control.');
+                    } else {
+                        $this->error('Failed to send the quality scan results.');
+                        $failed = true;
+                    }
                 }
             }
         } catch (\Throwable $th) {
@@ -91,6 +99,6 @@ class Code extends Command
             return 1;
         }
 
-        return 0;
+        return $failed ? 1 : 0;
     }
 }
