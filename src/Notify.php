@@ -10,10 +10,7 @@ class Notify
 
     public function __construct()
     {
-        $this->notifyService = new NotifyService(
-            config('mission-control.api_token', null),
-            config('mission-control.api_key', null)
-        );
+        $this->notifyService = ServiceFactory::make(NotifyService::class);
     }
 
     public function send($title, $tag, $message)

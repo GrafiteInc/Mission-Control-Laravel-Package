@@ -105,6 +105,30 @@ return [
     ],
 
     /**
+     * What each issue sends to Mission Control. Only a short list of common
+     * request headers is sent, and the values of sensitive URL parameters
+     * (passwords, tokens etc) are redacted. You can add to both lists.
+     * Set source to false to leave out the code around an exception.
+     */
+    'issues' => [
+        'headers' => [],
+        'redact' => [],
+        'source' => env('MISSION_CONTROL_ISSUE_SOURCE', true),
+    ],
+
+    /**
+     * How reports are delivered. The timeout is the most seconds that sending
+     * a report can take, including retries, and connect_timeout is for each
+     * connection. Turn on defer to send the reports of web requests after
+     * the response, so they never hold up a visitor.
+     */
+    'delivery' => [
+        'timeout' => env('MISSION_CONTROL_TIMEOUT', 5),
+        'connect_timeout' => env('MISSION_CONTROL_CONNECT_TIMEOUT', 2),
+        'defer' => env('MISSION_CONTROL_DEFER', false),
+    ],
+
+    /**
      * The API token can be found
      * on your user API Tokens page. A token
      * is manditory for all calls to Mission Control.

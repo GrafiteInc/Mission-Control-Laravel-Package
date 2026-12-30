@@ -10,7 +10,10 @@ Grafite's Mission Control is an elegant Application Performance Management syste
 
 ## Requirements
 
-1. PHP 8.2+
+1. PHP 8.3+
+2. Laravel 12.77+ or 13.46+
+
+> Upgrading from v3? See [Upgrading to v4](#upgrading-to-v4).
 
 ### Composer
 
@@ -42,7 +45,7 @@ You may wish to tap into the JavaScript error reporting feature. If so you need 
 @missionControl
 ```
 
-It will inject a JS error trace with an window listener for errors.
+It will inject a JS error trace with an window listener for errors. Each page load reports up to 10 errors, and the same error at most once a minute.
 
 ### Issues
 
@@ -72,6 +75,22 @@ app(Issue::class)->log('Anything you want to say goes here', 'tag');
 
 Tags can be any terminology you want, to help sort through your issues.
 
+##### What leaves your application
+
+Each issue includes the message, the request details and a short list of common headers. Exceptions also include the stack trace (without arguments) and the 15 lines of source code either side of the failing line. The values of sensitive URL parameters, such as passwords and tokens, are replaced with `[redacted]`. The [base package](https://github.com/GrafiteInc/Mission-Control-Package#what-leaves-your-application) has the full list.
+
+Messages, source code and URL paths are not redacted, so avoid placing secrets in them.
+
+You can adjust what is sent in the config:
+
+```
+'issues' => [
+    'headers' => ['X-Request-Id'], // Send more headers
+    'redact' => ['email'],         // Redact more URL parameters
+    'source' => false,             // Do not send any source code
+],
+```
+
 ### Notify
 
 You can easily give yourself tagged notifications for your applications throuh this handy service:
@@ -81,6 +100,25 @@ use Grafite\MissionControlLaravel\Notify;
 
 app(Notify::class)->send('This is a title', 'info', 'This is a custom message');
 ```
+
+### Delivery
+
+Reporting never breaks your application. The methods which send something return `true` when Mission Control accepted it. Otherwise they return `false` and write the reason to the PHP error log. The exceptions are a missing token or key, `Security::lookup()` and [documents](#documents), which throw.
+
+Temporary failures are retried, but sending a report takes 5 seconds at most, and each connection 2 seconds. You can change both:
+
+```
+MISSION_CONTROL_TIMEOUT=3
+MISSION_CONTROL_CONNECT_TIMEOUT=1
+```
+
+Reports are sent immediately by default, so a slow connection can hold up a visitor. You can send the reports of web requests after the response instead:
+
+```
+MISSION_CONTROL_DEFER=true
+```
+
+Methods then return `true` once the report is handed over, as it is not known yet if Mission Control will accept it. Commands and queue workers always send immediately. Firewall lookups are never deferred, because their answer is needed.
 
 ### Long Running Jobs & Scheduled Tasks
 
@@ -205,6 +243,8 @@ The `reboot-required` command checks Ubuntu's `/var/run/reboot-required` file ev
 
 > Upgrading? Remove the `mission-control:*` commands from your Console Kernel when you turn on scheduling, otherwise they'll run twice.
 
+The commands exit with `1` when Mission Control did not receive the report. The `queue` command keeps its counts in that case, and sends them on the next run.
+
 If you'd rather not use Laravel's scheduler, add the commands to your `CRONTAB`:
 
 ```
@@ -242,6 +282,10 @@ You can rename the alias, or set it to `null` to skip it:
 ],
 ```
 
+#### When Mission Control cannot be reached
+
+Visitors are let through when their IP address cannot be looked up, and the lookups are paused for a minute so that they don't slow down your application. Requests are still scanned for attacks, and visitors are checked once lookups work again.
+
 #### Health Checks
 
 The `Firewall` middleware skips load balancer health checks so they aren't treated as threats. By default it skips Laravel's `up` health route, and any request with an AWS `ELB-HealthChecker` user agent that comes from a private IP. You can adjust both in the config:
@@ -259,6 +303,16 @@ The `Firewall` middleware skips load balancer health checks so they aren't treat
 ```
 
 Route 53 health checks come from public IPs, so add the path they check to `except`.
+
+### Upgrading to v4
+
+1. PHP 8.3+ and Laravel 12.77+ or 13.46+ are required.
+2. Issues only send common request headers, and only the source code around an exception instead of the whole file. If you rely on other headers, such as `X-Forwarded-For`, add them to `issues.headers` in the config.
+3. Methods return `false` when a report was not delivered. Before, some returned `true`, returned `null` or threw an exception.
+4. Commands exit with `1` when their report was not delivered. The `stats` and `dependencies` commands also do so when your action throws an exception, which they used to hide.
+5. `CodeService` and `EmailService` extend the base package's `AbstractReportingService`, and no longer have a `$missionControlUrl` property.
+
+If you published the config, you can add the new `issues` and `delivery` sections to it. The defaults are used without them.
 
 ### PHPUnit Settings
 

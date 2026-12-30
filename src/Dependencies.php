@@ -10,10 +10,7 @@ class Dependencies
 
     public function __construct()
     {
-        $this->dependencyService = new DependencyService(
-            config('mission-control.api_token', null),
-            config('mission-control.api_key', null)
-        );
+        $this->dependencyService = ServiceFactory::make(DependencyService::class);
     }
 
     public function send($payload)

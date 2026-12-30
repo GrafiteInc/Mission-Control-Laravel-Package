@@ -91,4 +91,26 @@ class CodeTest extends TestCase
 
         $this->assertTrue($response);
     }
+
+    public function testCreatedIsASuccess()
+    {
+        Http::swap(new \Illuminate\Http\Client\Factory);
+        Http::fake(['*' => Http::response([], 201)]);
+
+        $this->assertTrue($this->service->send(['scan_type' => 'security']));
+
+        Http::assertSentCount(1);
+        Http::assertSent(function ($request) {
+            return str_ends_with($request->url(), '/api/code/analysis')
+                && $request['data']['scan_type'] === 'security';
+        });
+    }
+
+    public function testRejectedScansAreNotASuccess()
+    {
+        Http::swap(new \Illuminate\Http\Client\Factory);
+        $this->fakeOutage(422);
+
+        $this->assertFalse($this->service->send(['scan_type' => 'security']));
+    }
 }

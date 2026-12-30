@@ -8,10 +8,7 @@ class Code
 
     public function __construct()
     {
-        $this->codeService = new CodeService(
-            config('mission-control.api_token', null),
-            config('mission-control.api_key', null)
-        );
+        $this->codeService = ServiceFactory::make(CodeService::class);
     }
 
     public function send(array $payload)

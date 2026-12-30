@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Config;
+use Grafite\MissionControl\AbstractReportingService;
 use Orchestra\Testbench\TestCase as OrchestraTestCase;
 
 class TestCase extends OrchestraTestCase
@@ -32,5 +33,30 @@ class TestCase extends OrchestraTestCase
 
         Config::set('mission-control.api_token', 'testing');
         Config::set('mission-control.api_key', 'testing');
+    }
+
+    public function tearDown(): void
+    {
+        // This is static, so it would leak into the other tests.
+        AbstractReportingService::deferUsing(null);
+
+        parent::tearDown();
+    }
+
+    /**
+     * Have Mission Control answer with an error, or not at all.
+     */
+    protected function fakeOutage(?int $status = null): void
+    {
+        // Failures are written to the PHP error log.
+        ini_set('error_log', '/dev/null');
+
+        Http::fake(function () use ($status) {
+            if (is_null($status)) {
+                throw new \Illuminate\Http\Client\ConnectionException('Connection refused');
+            }
+
+            return Http::response([], $status);
+        });
     }
 }

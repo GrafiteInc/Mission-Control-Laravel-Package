@@ -10,10 +10,7 @@ class Stats
 
     public function __construct()
     {
-        $this->statsService = new StatsService(
-            config('mission-control.api_token', null),
-            config('mission-control.api_key', null)
-        );
+        $this->statsService = ServiceFactory::make(StatsService::class);
     }
 
     public function send($payload)

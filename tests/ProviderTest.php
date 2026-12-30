@@ -234,6 +234,63 @@ class ProviderTest extends \TestCase
         Http::assertNothingSent();
     }
 
+    public function testLoggedExceptionsAreReported()
+    {
+        Config::set('mission-control.environments', ['testing']);
+        Http::fake();
+        $this->bootProvider();
+
+        logger()->error('Failed', ['exception' => new Exception('Boom')]);
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request['type'] === 'exception');
+    }
+
+    public function testLoggedExceptionsWhichAreNotThrowableAreReportedAsLogs()
+    {
+        Config::set('mission-control.environments', ['testing']);
+        Http::fake();
+        $this->bootProvider();
+
+        logger()->error('Failed', ['exception' => 'Boom']);
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request['type'] === 'log'
+            && json_decode($request['data'], true)['message'] === 'Failed');
+    }
+
+    public function testScriptValuesCannotBreakOut()
+    {
+        Config::set('mission-control.environments', ['testing']);
+        Config::set('mission-control.log_traffic', true);
+        Config::set('mission-control.log_javascript_errors', true);
+        Config::set('mission-control.page_load_threshold', 3);
+        Config::set('mission-control.api_key', 'a"</script><?php b');
+
+        $this->bootProvider();
+
+        $compiled = app('blade.compiler')->compileString("@missionControl('abc123')");
+
+        $this->assertSame(1, substr_count($compiled, '</script>'));
+        $this->assertStringNotContainsString('<?php b', $compiled);
+        $this->assertSame(2, substr_count($compiled, '/issue?key=a%22%3C%2Fscript%3E%3C%3Fphp%20b"'));
+        $this->assertSame(1, substr_count($compiled, '/traffic?key=a%22%3C%2Fscript%3E%3C%3Fphp%20b"'));
+    }
+
+    public function testErrorScriptHandlesErrorsWithoutDetails()
+    {
+        Config::set('mission-control.environments', ['testing']);
+        Config::set('mission-control.log_javascript_errors', true);
+
+        $this->bootProvider();
+
+        $compiled = app('blade.compiler')->compileString("@missionControl('abc123')");
+
+        $this->assertStringContainsString('event.error&&event.error.stack', $compiled);
+        $this->assertStringContainsString('user_agent', $compiled);
+        $this->assertStringContainsString('page_size', $compiled);
+    }
+
     protected function fakeMessageSent(): MessageSent
     {
         $message = (new \Symfony\Component\Mime\Email())

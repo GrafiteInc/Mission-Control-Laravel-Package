@@ -2,7 +2,7 @@
 
 namespace Grafite\MissionControlLaravel;
 
-use Exception;
+use Throwable;
 use MatthiasMullie\Minify\JS;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -11,6 +11,8 @@ use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
+use Grafite\MissionControl\JavaScriptService;
+use Grafite\MissionControl\AbstractReportingService;
 use Illuminate\Console\Scheduling\Schedule;
 use Grafite\MissionControlLaravel\Commands\Code;
 use Grafite\MissionControlLaravel\Commands\Stats;
@@ -24,6 +26,8 @@ use Grafite\MissionControlLaravel\Commands\QueueStats;
 use Grafite\MissionControlLaravel\Commands\RebootRequired;
 use Grafite\MissionControlLaravel\Commands\Dependencies;
 use Grafite\MissionControlLaravel\Middleware\Firewall;
+
+use function Illuminate\Support\defer;
 
 class GrafiteMissionControlLaravelProvider extends ServiceProvider
 {
@@ -67,6 +71,8 @@ class GrafiteMissionControlLaravelProvider extends ServiceProvider
             $this->app['router']->aliasMiddleware($alias, Firewall::class);
         }
 
+        $this->deferReports();
+
         $enabledEnvironments = config('mission-control.environments', ['production']);
         $missionControlEnabled = app()->environment($enabledEnvironments)
             && ! is_null(config('mission-control.api_token'))
@@ -82,6 +88,8 @@ class GrafiteMissionControlLaravelProvider extends ServiceProvider
             $url = config('mission-control.url');
             $uuid = config('mission-control.api_uuid');
             $key = config('mission-control.api_key');
+            $trafficEndpoint = $this->webhookEndpoint($url, $uuid, $key, 'traffic');
+            $issueEndpoint = $this->webhookEndpoint($url, $uuid, $key, 'issue');
             $standardPageLoadTime = config('mission-control.page_load_threshold');
             $standardPageLoadTime = is_numeric($standardPageLoadTime) && (float) $standardPageLoadTime > 0
                 ? (float) $standardPageLoadTime
@@ -172,7 +180,7 @@ class GrafiteMissionControlLaravelProvider extends ServiceProvider
         const timing = performance.getEntriesByType('navigation')[0];
         const ms = (value) => timing && value > 0 ? Math.round(value) : null;
 
-        const endpoint = "{$url}/api/webhook/{$uuid}/traffic?key={$key}";
+        const endpoint = {$trafficEndpoint};
         const body = JSON.stringify({
             "referrer": document.referrer,
             "pathname": window.location.pathname,
@@ -225,24 +233,47 @@ JS;
             }
 
             if ($logJSErrors) {
-                $logJSErrorsScript = <<<JS
-window.addEventListener('error', function (event) {
-    const mainHTMLsize = (new Blob([new XMLSerializer().serializeToString(document)], {type: 'text/html'})).size;
-    const xhttp = new XMLHttpRequest();
-    xhttp.open("POST", "{$url}/api/webhook/{$uuid}/issue?key={$key}", true);
-    xhttp.setRequestHeader("Content-Type", "application/json; charset=UTF-8");
-    xhttp.send(JSON.stringify({
-        source: 'JavaScript',
-        message: `\${event.message}: on line \${event.lineno} at column \${event.colno} within \${event.filename}`,
-        stack: event.error.stack,
-        user_agent: navigator.userAgent,
-        connection: navigator.connection ? navigator.connection.effectiveType : 'unknown',
-        page_size: mainHTMLsize,
-        tag: "error"
-    }));
+                $messageLimit = JavaScriptService::MESSAGE_LIMIT;
+                $stackLimit = JavaScriptService::STACK_LIMIT;
 
-    return false;
-});
+                $logJSErrorsScript = <<<JS
+(() => {
+    const endpoint = {$issueEndpoint};
+    const reported = new Map();
+    let remaining = 10;
+
+    // Half of a character at the end would make the JSON invalid.
+    const limit = (value, length) => String(value).slice(0, length).replace(/[\\uD800-\\uDBFF]$/, '');
+
+    window.addEventListener('error', (event) => {
+        const message = `\${limit(event.message, {$messageLimit})}: on line \${event.lineno} at column \${event.colno} within \${limit(event.filename, {$messageLimit})}`;
+        const now = Date.now();
+
+        // Report each error at most once a minute, and only so many per page.
+        if (remaining < 1 || now - reported.get(message) < 60000) {
+            return;
+        }
+
+        remaining--;
+        reported.set(message, now);
+
+        fetch(endpoint, {
+            method: 'POST',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+            body: JSON.stringify({
+                source: 'JavaScript',
+                message: message,
+                // Errors from other origins do not have any details.
+                stack: event.error && event.error.stack ? limit(event.error.stack, {$stackLimit}) : null,
+                user_agent: navigator.userAgent,
+                connection: navigator.connection ? navigator.connection.effectiveType : 'unknown',
+                page_size: (new Blob([new XMLSerializer().serializeToString(document)], {type: 'text/html'})).size,
+                tag: "error"
+            }),
+        }).catch(() => {});
+    });
+})();
 JS;
             }
 
@@ -295,7 +326,7 @@ window.addEventListener('load', () => {
 
                 const mainHTMLsize = (new Blob([new XMLSerializer().serializeToString(document)], {type: 'text/html'})).size;
                 const xhttp = new XMLHttpRequest();
-                xhttp.open("POST", "{$url}/api/webhook/{$uuid}/issue?key={$key}", true);
+                xhttp.open("POST", {$issueEndpoint}, true);
                 xhttp.setRequestHeader("Content-Type", "application/json; charset=UTF-8");
                 xhttp.send(JSON.stringify({
                     source: 'JavaScript',
@@ -364,14 +395,15 @@ JS;
             app('log')->listen(function (MessageLogged $message) use ($levels) {
                 if (isset($levels[$message->level])) {
                     try {
-                        if (! empty($message->context['exception'])) {
-                            app(Issue::class)->exception($message->context['exception']);
-                        }
+                        $exception = $message->context['exception'] ?? null;
 
-                        if (empty($message->context['exception'])) {
+                        // Anything can be logged as the exception, such as only its message.
+                        if ($exception instanceof Throwable) {
+                            app(Issue::class)->exception($exception);
+                        } else {
                             app(Issue::class)->log($message->message, $message->level);
                         }
-                    } catch (Exception $exception) {
+                    } catch (Throwable $th) {
                         return;
                     }
                 }
@@ -384,7 +416,7 @@ JS;
                 app('events')->listen(MessageSent::class, function (MessageSent $message) {
                     try {
                         app(Email::class)->record($message);
-                    } catch (Exception $exception) {
+                    } catch (Throwable $th) {
                         return;
                     }
                 });
@@ -494,6 +526,36 @@ JS;
         }
 
         return $this;
+    }
+
+    /**
+     * Send the reports of web requests after the response, when enabled.
+     */
+    protected function deferReports(): void
+    {
+        // Commands and queue workers do not hold up a visitor, and
+        // commands need to know if their report was accepted.
+        if (! config('mission-control.delivery.defer', false) || $this->app->runningInConsole()) {
+            return;
+        }
+
+        // Without always, the reports of failed requests would be skipped.
+        AbstractReportingService::deferUsing(fn ($send) => defer($send, always: true));
+    }
+
+    /**
+     * Get a webhook's URL as a JavaScript string, quotes included, so that
+     * no value can break out of the string or the script tag.
+     */
+    protected function webhookEndpoint(?string $url, ?string $uuid, ?string $key, string $type): string
+    {
+        $uuid = rawurlencode($uuid ?? '');
+        $key = rawurlencode($key ?? '');
+
+        return json_encode(
+            "{$url}/api/webhook/{$uuid}/{$type}?key={$key}",
+            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
+        );
     }
 
     /**

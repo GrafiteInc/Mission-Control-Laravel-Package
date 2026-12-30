@@ -10,10 +10,7 @@ class Security
 
     public function __construct()
     {
-        $this->securityService = new SecurityService(
-            config('mission-control.api_token', null),
-            config('mission-control.api_key', null)
-        );
+        $this->securityService = ServiceFactory::make(SecurityService::class);
     }
 
     public function lookup($ipAddress)

@@ -10,10 +10,7 @@ class Email
 
     public function __construct()
     {
-        $this->emailService = new EmailService(
-            config('mission-control.api_token', null),
-            config('mission-control.api_key', null)
-        );
+        $this->emailService = ServiceFactory::make(EmailService::class);
     }
 
     public function send(array $payload)
