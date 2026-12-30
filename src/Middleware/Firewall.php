@@ -4,11 +4,18 @@ namespace Grafite\MissionControlLaravel\Middleware;
 
 use Closure;
 use Illuminate\Support\Str;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\ConnectionException;
 use Grafite\MissionControlLaravel\Security;
 use Grafite\MissionControlLaravel\Events\AttackDetected;
 
 class Firewall
 {
+    /**
+     * Seconds to wait before another lookup, after one has failed.
+     */
+    const LOOKUP_PAUSE = 60;
+
     /**
      * Handle an incoming request.
      *
@@ -48,25 +55,27 @@ class Firewall
                 $session->put('mission-control.ip', $ipAddress);
 
                 try {
-                    [$ip, $geo] = cache()->remember('firewall-ip-scan-'.$ipAddress, now()->addMinutes(60), function () use ($service, $ipAddress) {
-                        return $service->lookup($ipAddress);
-                    });
+                    // Without an answer the visitor is let through, and
+                    // validated on a later request instead.
+                    if ($result = $this->lookup($service, $ipAddress)) {
+                        [$ip, $geo] = $result;
 
-                    if (! $session->get('mission-control.valid-ip') && $ip) {
-                        // ip is whitelisted, or they are not in the blacklist
-                        $session->put('mission-control.valid-ip', true);
-                    }
+                        if (! $session->get('mission-control.valid-ip') && $ip) {
+                            // ip is whitelisted, or they are not in the blacklist
+                            $session->put('mission-control.valid-ip', true);
+                        }
 
-                    if (! $session->get('mission-control.valid-geo') && $geo) {
-                        // geo is good (not in a blocked country)
-                        $session->put('mission-control.valid-geo', true);
-                    }
+                        if (! $session->get('mission-control.valid-geo') && $geo) {
+                            // geo is good (not in a blocked country)
+                            $session->put('mission-control.valid-geo', true);
+                        }
 
-                    // If any checks fail then set as bad actor.
-                    foreach (['geo', 'ip'] as $check) {
-                        if (! $session->get("mission-control.valid-{$check}")) {
-                            $threat = $service->recordThreat("invalid-{$check}", $request->input());
-                            $session->put('mission-control.bad-actor', true);
+                        // If any checks fail then set as bad actor.
+                        foreach (['geo', 'ip'] as $check) {
+                            if (! $session->get("mission-control.valid-{$check}")) {
+                                $threat = $service->recordThreat("invalid-{$check}", $request->input());
+                                $session->put('mission-control.bad-actor', true);
+                            }
                         }
                     }
 
@@ -76,7 +85,9 @@ class Firewall
                         $session->put('mission-control.bad-actor', true);
                     }
 
-                    $session->put('mission-control.validated-actor', true);
+                    if ($result) {
+                        $session->put('mission-control.validated-actor', true);
+                    }
                 } catch (\Throwable $th) {
                     logger('Firewall: '.$th->getMessage());
                 }
@@ -95,6 +106,52 @@ class Firewall
         }
 
         return $next($request);
+    }
+
+    /**
+     * Look up the IP address, or get null when there is no answer.
+     *
+     * After a failure lookups are paused, because each one can hold
+     * up the visitor until it times out.
+     *
+     * @param  \Grafite\MissionControlLaravel\Security  $service
+     * @param  string|null  $ipAddress
+     * @return array|null
+     */
+    protected function lookup($service, $ipAddress)
+    {
+        $cacheName = 'firewall-ip-scan-'.$ipAddress;
+
+        if ($result = cache()->get($cacheName)) {
+            return $result;
+        }
+
+        $pausedForAll = 'firewall-lookups-paused';
+        $pausedForAddress = 'firewall-lookups-paused-'.$ipAddress;
+
+        if (cache()->has($pausedForAll) || cache()->has($pausedForAddress)) {
+            return null;
+        }
+
+        try {
+            $result = $service->lookup($ipAddress);
+        } catch (ConnectionException|RequestException $exception) {
+            // A rejected address says nothing about the others, so it
+            // must not be able to turn off the lookups of every visitor.
+            $unavailable = $exception instanceof ConnectionException
+                || $exception->response->serverError()
+                || $exception->response->status() === 429;
+
+            cache()->put($unavailable ? $pausedForAll : $pausedForAddress, true, now()->addSeconds(self::LOOKUP_PAUSE));
+
+            logger('Firewall: '.$exception->getMessage());
+
+            return null;
+        }
+
+        cache()->put($cacheName, $result, now()->addMinutes(60));
+
+        return $result;
     }
 
     /**
