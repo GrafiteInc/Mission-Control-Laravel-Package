@@ -3,6 +3,19 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 ----
 
+## [v4.0.0] - 2026-12-30
+
+### Fix
+- clear cooldown when notification is not sent
+- pause lookups on outage and trust cached results
+- return non-zero exit code when delivery fails
+
+### Feature
+- introduce ServiceFactory for configurable report delivery
+
+### Chore
+- update PHP, Laravel, and Mission Control requirements
+
 ## [v3.15.2] - 2026-12-23
 
 ### Fix
