@@ -45,8 +45,12 @@ class QueueStats extends Command
     public function handle()
     {
         $stats = [];
+        $queues = config('mission-control.queues');
 
-        foreach (config('mission-control.queues') as $queue => $connection) {
+        // Before the counters are cleared, so that none are lost if this fails.
+        $failedJobs = $this->failedJobs($queues);
+
+        foreach ($queues as $queue => $connection) {
             $stats[$connection][$queue]['processed_jobs'] = 0;
             $stats[$connection][$queue]['initiated_jobs'] = 0;
 
@@ -56,11 +60,7 @@ class QueueStats extends Command
             $stats[$connection][$queue]['processed_jobs'] += cache()->pull($cacheNameProcessed, 0);
             $stats[$connection][$queue]['initiated_jobs'] += cache()->pull($cacheNameInitiated, 0);
 
-            $stats[$connection][$queue]['failed_jobs'] = DB::connection(config('queue.failed.database'))
-                ->table(config('queue.failed.table'))
-                ->where('queue', 'like', "%$queue%")
-                ->where('connection', $connection)
-                ->count();
+            $stats[$connection][$queue]['failed_jobs'] = $failedJobs[$connection][$queue] ?? 0;
 
             $stats[$connection][$queue]['current_size'] = app('queue')->connection($connection)->size($queue);
         }
@@ -73,6 +73,58 @@ class QueueStats extends Command
         }
 
         return 0;
+    }
+
+    /**
+     * Count the failed jobs of every queue at once. Only exact names
+     * are matched, so that the database can use an index.
+     *
+     * @param  array<string, string>  $queues  The connections, keyed by queue.
+     * @return array<string, array<string, int>>
+     */
+    protected function failedJobs(array $queues): array
+    {
+        $names = [];
+
+        foreach ($queues as $queue => $connection) {
+            $names[$connection][$queue] = $queue;
+
+            // Some connections store another name, such as the URL of an SQS queue.
+            $instance = app('queue')->connection($connection);
+
+            if (method_exists($instance, 'getQueue')) {
+                $names[$connection][$instance->getQueue((string) $queue)] = $queue;
+            }
+        }
+
+        if (empty($names)) {
+            return [];
+        }
+
+        $stored = collect($names)->flatMap(fn ($queues) => array_map('strval', array_keys($queues)));
+
+        $rows = DB::connection(config('queue.failed.database'))
+            ->table(config('queue.failed.table'))
+            ->select('connection', 'queue')
+            ->selectRaw('count(*) as total')
+            ->whereIn('connection', array_keys($names))
+            ->whereIn('queue', $stored->unique()->values()->all())
+            ->groupBy('connection', 'queue')
+            ->get();
+
+        $counts = [];
+
+        foreach ($rows as $row) {
+            if (! isset($names[$row->connection][$row->queue])) {
+                continue;
+            }
+
+            $queue = $names[$row->connection][$row->queue];
+
+            $counts[$row->connection][$queue] = ($counts[$row->connection][$queue] ?? 0) + (int) $row->total;
+        }
+
+        return $counts;
     }
 
     /**
