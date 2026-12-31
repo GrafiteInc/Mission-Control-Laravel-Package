@@ -79,6 +79,10 @@ Tags can be any terminology you want, to help sort through your issues.
 
 Each issue includes the message, the request details and a short list of common headers. Exceptions also include the stack trace (without arguments) and the 15 lines of source code either side of the failing line. The values of sensitive URL parameters, such as passwords and tokens, are replaced with `[redacted]`. The [base package](https://github.com/GrafiteInc/Mission-Control-Package#what-leaves-your-application) has the full list.
 
+Slow and failed queries are reported with their SQL, but without the values of their bindings. A database's own error can still quote a value (ex. `Duplicate entry 'sam@example.com'`), and so can SQL which has values written into it.
+
+Threats found by the [firewall](#firewall) include the request's input. The values of sensitive fields, such as passwords and tokens, are replaced with `[redacted]`. `AttackDetected` events for these threats carry the same redacted input, but those of the type `Banned Actor` contain the input as it was submitted. They stay within your application.
+
 Messages, source code and URL paths are not redacted, so avoid placing secrets in them.
 
 You can adjust what is sent in the config:
@@ -86,7 +90,7 @@ You can adjust what is sent in the config:
 ```
 'issues' => [
     'headers' => ['X-Request-Id'], // Send more headers
-    'redact' => ['email'],         // Redact more URL parameters
+    'redact' => ['email'],         // Redact more URL parameters and input fields
     'source' => false,             // Do not send any source code
 ],
 ```
@@ -172,6 +176,16 @@ Once enabled, the package listens for Laravel's `MessageSent` event and forwards
 
 Mission Control encrypts the subject, bodies, headers and full recipient list at rest, so only the `to` and `from` addresses are searchable. All email logs are purged after 30 days.
 
+Each log is sent while the email is, which can hold up a request or your mail worker for up to 5 seconds. If you have a queue worker running, send them from a queued job instead:
+
+```
+MISSION_CONTROL_QUEUE_EMAILS=true
+MISSION_CONTROL_EMAIL_QUEUE_CONNECTION=redis
+MISSION_CONTROL_EMAIL_QUEUE=low
+```
+
+The connection and queue are optional, your app's defaults are used without them. The job is encrypted, as it contains the email, and is tried 3 times. If your connection limits the size of a job, as SQS does, lower `email_body_limit` or leave the bodies out.
+
 Laravel only fires `MessageSent` for a successful delivery, so you can record a failed or queued email yourself:
 
 ```
@@ -245,11 +259,31 @@ The `reboot-required` command checks Ubuntu's `/var/run/reboot-required` file ev
 
 The commands exit with `1` when Mission Control did not receive the report. The `queue` command keeps its counts in that case, and sends them on the next run.
 
+The `queue` command counts the failed jobs of each queue in your `failed_jobs` table. Tables made by recent versions of Laravel have an index for this. If yours does not and has many rows, add one in a migration:
+
+```
+Schema::table('failed_jobs', function (Blueprint $table) {
+    $table->index(['connection', 'queue', 'failed_at']);
+});
+```
+
+MySQL cannot index `text` columns, so on older tables change `connection` and `queue` to `string` first.
+
 If you'd rather not use Laravel's scheduler, add the commands to your `CRONTAB`:
 
 ```
 */5 * * * * php /{app-path}/artisan mission-control:report
 ```
+
+### SSH Logger
+
+Get a `security:ssh` notification for every SSH login by running this on your server, as the user you log in with:
+
+```
+php artisan mission-control:ssh-logger
+```
+
+It adds a webhook call to the user's `.bashrc`, which runs in the background and takes 5 seconds at most. Run it again to update it, such as after changing your project key.
 
 ### Install ClamAV
 ```
@@ -282,6 +316,10 @@ You can rename the alias, or set it to `null` to skip it:
 ],
 ```
 
+#### Remote file inclusion
+
+The `rfi` check looks for input which is the URL of a script on another domain, with a path ending in `.php`, `.phtml`, `.phar` or `.inc`. The URL is never requested, so scripts with other extensions are not detected, and a harmless link to someone's `index.php` is. If your visitors submit such links, remove `rfi` from `attacks` in the config or add those paths to `firewall.except`.
+
 #### When Mission Control cannot be reached
 
 Visitors are let through when their IP address cannot be looked up, and the lookups are paused for a minute so that they don't slow down your application. Requests are still scanned for attacks, and visitors are checked once lookups work again.
@@ -313,6 +351,13 @@ Route 53 health checks come from public IPs, so add the path they check to `exce
 5. `CodeService` and `EmailService` extend the base package's `AbstractReportingService`, and no longer have a `$missionControlUrl` property.
 
 If you published the config, you can add the new `issues` and `delivery` sections to it. The defaults are used without them.
+
+### Upgrading from v4.0
+
+1. Run `php artisan mission-control:ssh-logger` again on servers where you use it. The call it added before could hold up a login, and is replaced.
+2. The firewall no longer requests submitted URLs to look for PHP code. It goes by the [extension](#remote-file-inclusion) instead.
+3. The `/test/performance` route is gone.
+4. Failed jobs are counted by the exact name of the queue. Before, `default` also included queues such as `default-high`, so your counts may drop.
 
 ### PHPUnit Settings
 
