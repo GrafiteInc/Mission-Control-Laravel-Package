@@ -3,6 +3,22 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 ----
 
+## [v4.1.0] - 2026-12-31
+
+### Docs
+- document redaction, queued email logs, and queue counts
+
+### Refactor
+- update event listeners and remove performance route
+
+### Fix
+- run webhook in background and replace old snippets
+- count failed jobs efficiently by exact queue names
+- redact sensitive input and stop requesting RFI URLs
+
+### Feature
+- send email logs from a queued job
+
 ## [v4.0.0] - 2026-12-30
 
 ### Fix
