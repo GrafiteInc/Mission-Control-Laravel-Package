@@ -30,6 +30,9 @@ class Security
 
     public function recordThreat($name, $payload)
     {
+        // Forms can contain passwords, so those must not be part of the report.
+        $payload = ServiceFactory::make(IssueReporter::class)->redactInput($payload);
+
         return $this->securityService->recordThreat($name, $payload);
     }
 
@@ -177,27 +180,32 @@ class Security
         return str_replace($exceptions, '', $string);
     }
 
+    /**
+     * Determine if the value is the URL of a script.
+     *
+     * The URL must never be requested, because it is chosen by the visitor. It
+     * could point to an internal service, or hold up the application.
+     *
+     * @param  mixed  $value
+     * @return bool
+     */
     protected function checkContent($value)
     {
-        if (! is_string($value) || ! filter_var($value, FILTER_VALIDATE_URL)) {
+        $value = is_string($value) ? trim($value) : '';
+
+        if (! filter_var($value, FILTER_VALIDATE_URL)) {
             return false;
         }
 
-        $context = stream_context_create([
-            'http' => [
-                'timeout' => 2,
-            ],
-            'https' => [
-                'timeout' => 2,
-            ],
-        ]);
+        $url = parse_url($value);
 
-        $contents = @file_get_contents($value, false, $context, 0, 8192);
-
-        if (!empty($contents)) {
-            return (strstr($contents, '<?php') !== false);
+        if (! in_array(strtolower($url['scheme'] ?? ''), ['http', 'https', 'ftp', 'ftps'], true)) {
+            return false;
         }
 
-        return false;
+        // A null byte can be used to hide the extension (ex. shell.php%00.jpg)
+        $path = explode("\0", rawurldecode($url['path'] ?? ''))[0];
+
+        return preg_match('/\.(php\d?|phtml|phar|inc)$/i', $path) === 1;
     }
 }

@@ -2,15 +2,13 @@
 
 namespace Grafite\MissionControlLaravel;
 
-use Grafite\MissionControl\IssueService;
-
 class Issue
 {
     public $issueService;
 
     public function __construct()
     {
-        $this->issueService = ServiceFactory::make(IssueService::class);
+        $this->issueService = ServiceFactory::make(IssueReporter::class);
 
         $this->issueService->setBaseRequest([
             'report_referer' => request()->server->get('HTTP_REFERER'),
