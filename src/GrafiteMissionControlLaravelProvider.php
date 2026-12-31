@@ -64,9 +64,6 @@ class GrafiteMissionControlLaravelProvider extends ServiceProvider
             __DIR__ . '/../config/mission-control.php' => base_path('config/mission-control.php'),
         ]);
 
-        $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
-        $this->loadViewsFrom(__DIR__.'/../views', 'support');
-
         if ($alias = config('mission-control.firewall.alias', 'firewall')) {
             $this->app['router']->aliasMiddleware($alias, Firewall::class);
         }
@@ -415,7 +412,11 @@ JS;
             if (config('mission-control.log_emails', false)) {
                 app('events')->listen(MessageSent::class, function (MessageSent $message) {
                     try {
-                        app(Email::class)->record($message);
+                        if (config('mission-control.email_queue.enabled', false)) {
+                            app(Email::class)->queue($message);
+                        } else {
+                            app(Email::class)->record($message);
+                        }
                     } catch (Throwable $th) {
                         return;
                     }
@@ -430,18 +431,8 @@ JS;
 
             DB::listen(function ($sql) use ($standardQueryTime, $standardQueryTimeMs) {
                 if ($sql->time >= $standardQueryTimeMs) {
-                    $i = 0;
-
-                    $statement = collect(explode(' ', $sql->sql))->map(function ($string) use ($sql, &$i) {
-                        if ($string === '?') {
-                            $string = $sql->bindings[$i];
-                            $i++;
-                        }
-
-                        return $string;
-                    })->implode(' ');
-
-                    $message = "The following statement ({$sql->time} milliseconds) exceeded the standard query time ({$standardQueryTime} seconds): {$statement}";
+                    // The bindings are left out, as they can be personal details or secrets.
+                    $message = "The following statement ({$sql->time} milliseconds on the {$sql->connectionName} connection) exceeded the standard query time ({$standardQueryTime} seconds): {$sql->sql}";
 
                     app(Issue::class)->log($message, 'warning');
                 }

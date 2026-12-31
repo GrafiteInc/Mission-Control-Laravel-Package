@@ -1,10 +1,14 @@
 <?php
 
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Grafite\MissionControlLaravel\Jobs\SendEmailRecord;
 use Grafite\MissionControlLaravel\GrafiteMissionControlLaravelProvider;
 
 class ProviderTest extends \TestCase
@@ -217,6 +221,56 @@ class ProviderTest extends \TestCase
             return str_ends_with($request->url(), '/api/emails')
                 && $request->data()['to'] === ['user@example.com']
                 && $request->data()['status'] === 'sent';
+        });
+    }
+
+    public function testEmailListenerQueuesSentMessagesWhenEnabled()
+    {
+        Config::set('mission-control.environments', ['testing']);
+        Config::set('mission-control.log_emails', true);
+        Config::set('mission-control.email_queue.enabled', true);
+
+        Http::fake();
+        Queue::fake();
+
+        $this->bootProvider();
+
+        app('events')->dispatch($this->fakeMessageSent());
+
+        Http::assertNothingSent();
+        Queue::assertPushed(SendEmailRecord::class, 1);
+    }
+
+    public function testNoRoutesAreRegistered()
+    {
+        $uris = collect(app('router')->getRoutes()->getRoutes())->map->uri();
+
+        $this->assertNotContains('test/performance', $uris);
+    }
+
+    public function testSlowQueriesAreReportedWithoutBindings()
+    {
+        Config::set('mission-control.environments', ['testing']);
+        Config::set('mission-control.query_threshold', 1);
+        Config::set('database.connections.slow', ['driver' => 'sqlite', 'database' => ':memory:']);
+        Http::fake();
+        $this->bootProvider();
+
+        app('events')->dispatch(new QueryExecuted(
+            'select * from users where email = ? and token = ?',
+            ['sam@example.com', 'abc123'],
+            1500,
+            DB::connection('slow')
+        ));
+
+        Http::assertSentCount(1);
+        Http::assertSent(function ($request) {
+            $message = json_decode($request['data'], true)['message'];
+
+            return str_contains($message, 'email = ? and token = ?')
+                && str_contains($message, '1500 milliseconds on the slow connection')
+                && ! str_contains($request->body(), 'sam@example.com')
+                && ! str_contains($request->body(), 'abc123');
         });
     }
 
