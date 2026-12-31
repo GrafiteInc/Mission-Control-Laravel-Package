@@ -1,5 +1,8 @@
 <?php
 
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
+use Illuminate\Support\Facades\Queue;
+use Grafite\MissionControlLaravel\Jobs\SendEmailRecord;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Support\Facades\Config;
 use Grafite\MissionControlLaravel\Email;
@@ -140,5 +143,67 @@ class EmailTest extends TestCase
             'mailer' => 'smtp',
             '__laravel_mailable' => 'App\Mail\Welcome',
         ]);
+    }
+
+    public function testQueuedRecordUsesTheConfiguredQueue()
+    {
+        Queue::fake();
+        Config::set('mission-control.email_queue', ['connection' => 'redis', 'queue' => 'low']);
+
+        $this->assertTrue($this->service->queue($this->messageSentEvent()));
+
+        Http::assertNothingSent();
+        Queue::assertPushedOn('low', SendEmailRecord::class, function ($job) {
+            return $job->connection === 'redis'
+                && $job->afterCommit === false
+                && $job instanceof ShouldBeEncrypted
+                && $job->payload['subject'] === 'Welcome aboard';
+        });
+    }
+
+    public function testQueueIsSkippedWithoutRecipients()
+    {
+        Queue::fake();
+
+        $message = (new \Symfony\Component\Mime\Email())->from('noreply@example.com')->cc('cc@example.com')->text('Hello');
+
+        $this->assertFalse($this->service->queue($this->eventFor($message)));
+        Queue::assertNothingPushed();
+    }
+
+    public function testJobDeliversTheRecord()
+    {
+        $job = (new SendEmailRecord(['to' => ['user@example.com']]))->withFakeQueueInteractions();
+
+        app()->call([$job, 'handle']);
+
+        $job->assertNotReleased();
+        $job->assertNotFailed();
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/api/emails')
+            && $request['to'] === ['user@example.com']);
+    }
+
+    public function testJobIsRetriedDuringAnOutageAndThenFails()
+    {
+        Http::swap(new \Illuminate\Http\Client\Factory);
+        $this->fakeOutage(422);
+
+        foreach ([1 => 10, 2 => 60] as $attempt => $delay) {
+            $job = (new SendEmailRecord(['to' => ['user@example.com']]))->withFakeQueueInteractions();
+            $job->job->attempts = $attempt;
+
+            app()->call([$job, 'handle']);
+
+            $job->assertReleased($delay);
+            $job->assertNotFailed();
+        }
+
+        $job = (new SendEmailRecord(['to' => ['user@example.com']]))->withFakeQueueInteractions();
+        $job->job->attempts = 3;
+
+        app()->call([$job, 'handle']);
+
+        $job->assertNotReleased();
+        $job->assertFailed();
     }
 }

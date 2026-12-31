@@ -47,4 +47,11 @@ class ConfigDefaultsTest extends \TestCase
         $this->assertSame(300, $defaults['long_running']['tasks']['threshold']);
         $this->assertSame(15, $defaults['long_running']['cooldown']);
     }
+
+    public function testEmailQueueDefaultsToFalse()
+    {
+        $defaults = require __DIR__.'/../config/mission-control.php';
+
+        $this->assertFalse($defaults['email_queue']['enabled']);
+    }
 }

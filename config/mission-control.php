@@ -95,6 +95,17 @@ return [
     'email_body_limit' => 65536,
 
     /**
+     * Send the email logs from an encrypted queued job, so that they do not
+     * hold up whatever sends the email. This needs a running queue worker.
+     * The connection and queue are your app's defaults when they are null.
+     */
+    'email_queue' => [
+        'enabled' => env('MISSION_CONTROL_QUEUE_EMAILS', false),
+        'connection' => env('MISSION_CONTROL_EMAIL_QUEUE_CONNECTION'),
+        'queue' => env('MISSION_CONTROL_EMAIL_QUEUE'),
+    ],
+
+    /**
      * The log levels you wish to send to Mission Control.
      */
     'levels' => [
@@ -106,8 +117,8 @@ return [
 
     /**
      * What each issue sends to Mission Control. Only a short list of common
-     * request headers is sent, and the values of sensitive URL parameters
-     * (passwords, tokens etc) are redacted. You can add to both lists.
+     * request headers is sent, and the values of sensitive URL parameters and
+     * input (passwords, tokens etc) are redacted. You can add to both lists.
      * Set source to false to leave out the code around an exception.
      */
     'issues' => [

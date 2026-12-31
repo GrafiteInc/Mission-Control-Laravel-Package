@@ -2,7 +2,9 @@
 
 namespace Grafite\MissionControlLaravel;
 
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Mail\Events\MessageSent;
+use Grafite\MissionControlLaravel\Jobs\SendEmailRecord;
 
 class Email
 {
@@ -33,6 +35,32 @@ class Email
         }
 
         return $this->send($payload);
+    }
+
+    /**
+     * Record an email the application has just sent from a
+     * queued job, so that the sender does not wait for it.
+     *
+     * @param  MessageSent  $event
+     * @return bool
+     */
+    public function queue(MessageSent $event)
+    {
+        $payload = $this->payload($event);
+
+        if (is_null($payload)) {
+            return false;
+        }
+
+        // The email is already sent, even if the transaction is rolled back.
+        $job = (new SendEmailRecord($payload))
+            ->onConnection(config('mission-control.email_queue.connection'))
+            ->onQueue(config('mission-control.email_queue.queue'))
+            ->beforeCommit();
+
+        app(Dispatcher::class)->dispatch($job);
+
+        return true;
     }
 
     /**
